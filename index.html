@@ -487,20 +487,38 @@ const messageSituations=['Primeira abordagem','Retomada de contato','Envio de po
 const messageChannels=['Instagram','LinkedIn','WhatsApp','E-mail'];
 let messageState={dealId:'',situation:messageSituations[0],channel:'Instagram',observation:'',offer:'',caseName:'',objection:'',draft:''};
 function messageDraftText(m,d){
- const c=db.clients.find(x=>x.id===d.clientId)||{},first=(c.name||'').split(' ')[0]||'[nome]',brand=c.company||c.name||'[marca]';
- const intro=({Instagram:`Oi, ${first}! Vi o perfil de ${brand} e queria trocar uma ideia. `,LinkedIn:`Olá, ${first}. Encontrei o trabalho de ${brand} por aqui. `,WhatsApp:`Oi, ${first}, tudo bem? `,'E-mail':`Olá, ${first}.\n\n`})[m.channel]||`Oi, ${first}! `;
- const obs=m.observation.trim()?`Percebi que ${m.observation.trim().replace(/[.!?]+$/,'')}.`:'';
- const offer=m.offer.trim()?`Pensei em ${m.offer.trim().replace(/[.!?]+$/,'')}.`:'';
- const proof=m.caseName.trim()?`Posso te mostrar ${m.caseName.trim().replace(/[.!?]+$/,'')} como referência.`:'';
- const base={
-  'Primeira abordagem':[obs,offer,proof,'Faz sentido eu te enviar uma ideia mais concreta?'],
-  'Retomada de contato':[`Queria retomar nossa conversa sobre ${brand}.`,obs,offer,'Ainda faz sentido falarmos disso agora?'],
-  'Envio de portfólio':[`Separei alguns trabalhos para você conhecer minha abordagem de design para ${brand}.`,proof,obs,'Posso te enviar o portfólio e ouvir o que faz sentido para este momento?'],
-  'Follow-up de proposta':[`Passando para saber se você conseguiu olhar a proposta para ${brand}.`,offer,'Ficou alguma dúvida sobre escopo, prazo ou investimento que eu possa esclarecer?'],
-  'Resposta a objeções':[`Obrigada por compartilhar sua dúvida${m.objection.trim()?': '+m.objection.trim():'.'}`,obs,offer,'Qual ponto você gostaria de ajustar ou entender melhor antes de decidir?'],
-  'Reativação de antigo cliente':[`Lembrei do trabalho que fizemos com ${brand}.`,obs,offer,'Se houver uma nova campanha ou lançamento no radar, podemos conversar sobre as prioridades?']
+ const c=db.clients.find(x=>x.id===d.clientId)||{},brand=(c.company||c.name||'sua marca').trim();
+ const first=(c.name||'').trim().split(/\s+/)[0],personal=first&&!/^(equipe|time|contato|atendimento|admin)$/i.test(first);
+ const hello=personal?`Oi, ${first}!`:`Oi, pessoal da ${brand}!`;
+ // Campos do CRM podem conter pesquisa e hipóteses internas: nada disso vai para o cliente.
+ const clean=s=>String(s||'').replace(/(?:^|\s)(?:Fonte|Link|Referência)\s*:\s*https?:\/\/\S+/gi,'').replace(/\bHipótese de oportunidade\b[^.!?]*[.!?]?/gi,'').replace(/\bsem diagnóstico da comunicação atual\b[.!?]?/gi,'').replace(/https?:\/\/\S+/g,'').trim().replace(/[.!?\s]+$/,'');
+ const observation=clean(m.observation),sentences=observation.split(/(?<=[.!?])\s+/).map(x=>x.trim()).filter(Boolean);
+ const fact=sentences.find(x=>/\b(anuncia|divulga|lançou|lançamento|encomendas|campanha|abriu|está|estão)\b/i.test(x))||sentences[0]||'';
+ let obs='';
+ if(fact){
+  const natal=fact.match(/(?:site|perfil|instagram)\s+anuncia\s+Natal(?:\s+\d{4})?\s+com\s+(.+)/i);
+  if(natal){const items=natal[1].split(/,|\s+e\s+/).map(x=>x.trim()).filter(x=>x&&!/^encomendas?\b/i.test(x));obs=`Vi que vocês já estão divulgando os produtos de Natal${items.length?', como '+items.slice(0,2).join(' e '):''}.`}
+  else if(/^(?:o |a )?(?:site|perfil|instagram)\s+(?:anuncia|divulga)\s+/i.test(fact))obs=`Vi que vocês estão divulgando ${fact.replace(/^(?:o |a )?(?:site|perfil|instagram)\s+(?:anuncia|divulga)\s+/i,'').replace(/\.+$/,'')}.`;
+  else if(/\b(é|está|estão|tem|lançou|anunciou|divulga|abriu)\b/i.test(fact))obs=`Vi que ${fact.charAt(0).toLowerCase()+fact.slice(1).replace(/\.+$/,'')}.`;
+ }
+ let idea=clean(m.offer);
+ if(idea){
+  if(/sequência de criativos.*produtos.*prazos.*(?:site|feed|stories)/i.test(idea))idea='Pensei em criar peças que mostrem os produtos e deixem os prazos de encomenda mais claros no feed e nos stories';
+  else idea=idea.replace(/^Pensei em\s+/i,'').replace(/^Uma sequência de (.+?) pode (.+)$/i,(_,what,action)=>`Uma sequência de ${what} ajudaria a ${action}`);
+  idea=idea.charAt(0).toUpperCase()+idea.slice(1)+'.';
+ }
+ const proof=clean(m.caseName),objection=clean(m.objection);
+ const intro=m.channel==='E-mail'?`${personal?`Olá, ${first}!`:`Olá, pessoal da ${brand}!`}\n\n`:m.channel==='LinkedIn'?`${hello.replace(/^Oi,/, 'Olá,')} `:m.channel==='WhatsApp'?`${hello.replace(/!$/, ', tudo bem?')} `:`${hello} `;
+ const lines={
+  'Primeira abordagem':[obs,'Sou a Dayana, designer.',idea,m.channel==='E-mail'?'Posso te enviar uma sugestão curta por e-mail?':'Posso te mandar uma ideia rápida por aqui?'],
+  'Retomada de contato':[`Queria retomar nossa conversa sobre ${brand}.`,obs,idea,'Esse assunto ainda está nos planos de vocês?'],
+  'Envio de portfólio':[obs,proof?`Tenho um trabalho que pode servir de referência: ${proof}.`:'Separei alguns trabalhos que têm a ver com o que conversamos.','Posso te mandar para você dar uma olhada?'],
+  'Follow-up de proposta':[`Conseguiu dar uma olhada na proposta que te enviei${brand!=='sua marca'?' para '+brand:''}?`,'Se quiser conversar sobre o escopo ou ajustar algum ponto, estou por aqui.'],
+  'Resposta a objeções':[objection?`Entendi seu ponto sobre ${objection.charAt(0).toLowerCase()+objection.slice(1)}.`:'Entendi sua dúvida.',idea,'Me conta o que faria mais sentido para vocês neste momento?'],
+  'Reativação de antigo cliente':[`Lembrei do projeto que fizemos com ${brand}.`,obs,idea,'Tem alguma novidade por aí que valha uma conversa?']
  };
- return intro+base[m.situation].filter(Boolean).join(' ')+(m.channel==='E-mail'?'\n\nAbraço,\nDayana Araújo':'');
+ const body=(lines[m.situation]||lines['Primeira abordagem']).filter(Boolean).join(m.channel==='E-mail'?'\n\n':' ');
+ return intro+body+(m.channel==='E-mail'?'\n\nAbraço,\nDayana':'');
 }
 function messagesPage(){
  const d=db.deals.find(x=>x.id===messageState.dealId),c=db.clients.find(x=>x.id===d?.clientId);
